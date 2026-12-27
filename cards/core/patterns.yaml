@@ -1,0 +1,1127 @@
+# Implementation patterns — "I have this situation; what SHAPE does the code take?"
+# One level above syntax. The instruction describes a situation and deliberately does
+# NOT name the technique (or the import that would give it away); the notes say how to
+# recognise the shape next time. Several solutions can be right: judge the shape, not
+# the line diff.
+- id: rlk-541
+  instruction: |
+    A shop exports its sales as `(customer, amount)` pairs. The same customer appears
+    many times, in no particular order. Write
+    `rank_customers(sales: &[(String, u32)]) -> Vec<(String, u32)>` returning each
+    customer once with their total: biggest total first, ties alphabetical by name.
+  starter: |
+    fn rank_customers(sales: &[(String, u32)]) -> Vec<(String, u32)> {
+
+    }
+  solution: |
+    use std::collections::HashMap;
+
+    fn rank_customers(sales: &[(String, u32)]) -> Vec<(String, u32)> {
+        let mut totals: HashMap<&str, u32> = HashMap::new();
+        for (customer, amount) in sales {
+            *totals.entry(customer).or_default() += amount;
+        }
+        let mut ranked: Vec<(String, u32)> = totals
+            .into_iter()
+            .map(|(customer, total)| (customer.to_string(), total))
+            .collect();
+        ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        ranked
+    }
+  notes: |
+    **Aggregate, then rank.** Recognise it by "per" or "for each": total per customer,
+    count per day, longest per category.
+
+    1. A map from group to running value; one pass over the data.
+    2. Move the map into a `Vec`, because a `HashMap` has no order to sort.
+    3. Sort, with a tie-breaker so the result is deterministic.
+
+    Only the running value changes between problems: a sum, a count, a max, a `Vec`.
+  source: "Patterns · aggregate then rank (group by). Read more: Rust Book 8.3: https://doc.rust-lang.org/book/ch08-03-hash-maps.html#updating-a-value-based-on-the-old-value"
+  tags: [rust, patterns, collections]
+  tests: |
+    let sales = vec![
+        ("Bo".to_string(), 5),
+        ("Cy".to_string(), 30),
+        ("Al".to_string(), 10),
+        ("Bo".to_string(), 5),
+    ];
+    let expected = vec![
+        ("Cy".to_string(), 30),
+        ("Al".to_string(), 10),
+        ("Bo".to_string(), 10),
+    ];
+    assert_eq!(rank_customers(&sales), expected);
+    assert!(rank_customers(&[]).is_empty());
+- id: rlk-542
+  instruction: |
+    A sensor writes one temperature per line, but some lines are garbage. One bad line
+    must not cost you the rest of the file, and the user wants to know what was skipped.
+    Write `read_temps(text: &str) -> (Vec<f64>, Vec<String>)` returning the valid
+    temperatures and one message per bad line, formatted like `line 2: abc`
+    (line numbers start at 1).
+  starter: |
+    fn read_temps(text: &str) -> (Vec<f64>, Vec<String>) {
+
+    }
+  solution: |
+    fn read_temps(text: &str) -> (Vec<f64>, Vec<String>) {
+        let mut temps = Vec::new();
+        let mut problems = Vec::new();
+        for (i, line) in text.lines().enumerate() {
+            match line.parse() {
+                Ok(temp) => temps.push(temp),
+                Err(_) => problems.push(format!("line {}: {line}", i + 1)),
+            }
+        }
+        (temps, problems)
+    }
+  notes: |
+    **Keep the good, report the bad.** Whenever a batch can partly fail, first choose
+    the policy, because the policy picks the code:
+
+    - One failure ruins everything: `collect::<Result<Vec<_>, _>>()`.
+    - Failures don't matter: `filter_map(|x| x.parse().ok())`.
+    - Failures must be reported: two output lists, as here.
+
+    `filter_map` with `.ok()` is tempting, but it loses data silently. Attach the
+    line number here, while you still know it.
+  source: "Patterns · keep the good, report the bad. Read more: Rust by Example: https://doc.rust-lang.org/rust-by-example/error/iter_result.html#collect-all-valid-values-and-failures-with-partition"
+  tags: [rust, patterns, error-handling]
+  tests: |
+    let (temps, problems) = read_temps("20.5\nabc\n-3\n\n");
+    assert_eq!(temps, vec![20.5, -3.0]);
+    assert_eq!(problems, vec!["line 2: abc", "line 4: "]);
+    let (temps, problems) = read_temps("");
+    assert!(temps.is_empty() && problems.is_empty());
+- id: rlk-543
+  instruction: |
+    You have 50,000 customers and 200,000 orders in two separate lists. An order only
+    stores the customer's id, but the report needs the name. Write
+    `order_lines(customers: &[Customer], orders: &[Order]) -> Vec<String>` producing
+    one line per order, in order, like `Ada: lamp`. Use `unknown` as the name if no
+    customer has that id. It must stay fast at this size.
+  starter: |
+    struct Customer {
+        id: u32,
+        name: String,
+    }
+
+    struct Order {
+        customer_id: u32,
+        item: String,
+    }
+
+    fn order_lines(customers: &[Customer], orders: &[Order]) -> Vec<String> {
+
+    }
+  solution: |
+    use std::collections::HashMap;
+
+    struct Customer {
+        id: u32,
+        name: String,
+    }
+
+    struct Order {
+        customer_id: u32,
+        item: String,
+    }
+
+    fn order_lines(customers: &[Customer], orders: &[Order]) -> Vec<String> {
+        let names: HashMap<u32, &str> = customers
+            .iter()
+            .map(|c| (c.id, c.name.as_str()))
+            .collect();
+        orders
+            .iter()
+            .map(|o| {
+                let name = names.get(&o.customer_id).copied().unwrap_or("unknown");
+                format!("{name}: {}", o.item)
+            })
+            .collect()
+    }
+  notes: |
+    **Index, then join.** Recognise it by two lists connected by an id, or by catching
+    yourself writing `.iter().find(..)` inside a loop.
+
+    Searching the customers for every order is O(n * m), here up to 10 billion
+    comparisons. Building a lookup map first makes it O(n + m).
+
+    Index the side you look things up IN, and loop over the side that drives the
+    output. Then decide what a missing match means: a default, a skip or an error.
+  source: "Patterns · index then join (hash join). Read more: Wikipedia: https://en.wikipedia.org/wiki/Hash_join"
+  tags: [rust, patterns, collections]
+  tests: |
+    let customers = vec![
+        Customer { id: 7, name: "Ada".to_string() },
+        Customer { id: 9, name: "Bo".to_string() },
+    ];
+    let orders = vec![
+        Order { customer_id: 9, item: "desk".to_string() },
+        Order { customer_id: 7, item: "lamp".to_string() },
+        Order { customer_id: 1, item: "pen".to_string() },
+    ];
+    assert_eq!(order_lines(&customers, &orders), vec!["Bo: desk", "Ada: lamp", "unknown: pen"]);
+- id: rlk-544
+  instruction: |
+    A program's settings can come from command-line flags or from a config file, and the
+    user may leave any of them out. Flags beat the file; the file beats the built-in
+    defaults (host `localhost`, port `8080`). The rest of the program should never have
+    to ask whether a setting is present. Given `PartialConfig` (what one source
+    supplied), define `Config` with fields `host` and `port`, and write
+    `resolve(flags: PartialConfig, file: PartialConfig) -> Config`.
+  starter: |
+    struct PartialConfig {
+        host: Option<String>,
+        port: Option<u16>,
+    }
+
+    // define Config
+
+    fn resolve(flags: PartialConfig, file: PartialConfig) -> Config {
+
+    }
+  solution: |
+    struct PartialConfig {
+        host: Option<String>,
+        port: Option<u16>,
+    }
+
+    struct Config {
+        host: String,
+        port: u16,
+    }
+
+    fn resolve(flags: PartialConfig, file: PartialConfig) -> Config {
+        Config {
+            host: flags
+                .host
+                .or(file.host)
+                .unwrap_or_else(|| "localhost".to_string()),
+            port: flags.port.or(file.port).unwrap_or(8080),
+        }
+    }
+  notes: |
+    **Layered overrides.** Recognise it by "use X, unless Y is given". The chain reads
+    in priority order: `first.or(second).unwrap_or(default)`.
+
+    The second half of the pattern is having two types. `PartialConfig` is full of
+    `Option`s because input is incomplete; `Config` has none, because by then every
+    question is answered. Resolve once at startup and pass `Config` around.
+  source: "Patterns · layered overrides. Read more: std Option::or: https://doc.rust-lang.org/std/option/enum.Option.html#method.or"
+  tags: [rust, patterns, option]
+  tests: |
+    let flags = PartialConfig { host: None, port: Some(1) };
+    let file = PartialConfig { host: Some("example".to_string()), port: Some(2) };
+    let config = resolve(flags, file);
+    assert_eq!(config.host, "example");
+    assert_eq!(config.port, 1);
+    let config = resolve(
+        PartialConfig { host: None, port: None },
+        PartialConfig { host: None, port: None },
+    );
+    assert_eq!(config.host, "localhost");
+    assert_eq!(config.port, 8080);
+- id: rlk-545
+  instruction: |
+    Several functions compute statistics over measurements, and every one of them starts
+    with the same "is the list empty?" check. Restructure so the check happens exactly
+    once. Write a type `Readings` with `new(values: Vec<f64>) -> Option<Readings>`,
+    `mean(&self) -> f64` and `max(&self) -> f64`. `mean` and `max` must contain no
+    emptiness check, yet never see an empty list.
+  starter: |
+    // define Readings
+
+    impl Readings {
+
+    }
+  solution: |
+    struct Readings(Vec<f64>);
+
+    impl Readings {
+        fn new(values: Vec<f64>) -> Option<Self> {
+            if values.is_empty() {
+                None
+            } else {
+                Some(Self(values))
+            }
+        }
+
+        fn mean(&self) -> f64 {
+            self.0.iter().sum::<f64>() / self.0.len() as f64
+        }
+
+        fn max(&self) -> f64 {
+            self.0.iter().copied().fold(f64::NEG_INFINITY, f64::max)
+        }
+    }
+  notes: |
+    **Parse, don't validate.** Recognise it by the same check repeated in many
+    functions, or by comments like "assumes the list is not empty".
+
+    A check that returns `bool` is forgotten immediately. A check that returns a new
+    TYPE is remembered: whoever holds a `Readings` has proof that it isn't empty. The
+    field is private, so code outside the module can only get one through `new`.
+
+    The same shape works for an email address, a percentage or a sorted list.
+  source: "Patterns · parse, don't validate. Read more: Alexis King's article: https://lexi-lambda.github.io/blog/2019/11/05/parse-don-t-validate/"
+  tags: [rust, patterns, types]
+  tests: |
+    assert!(Readings::new(vec![]).is_none());
+    let readings = Readings::new(vec![1.0, 2.0, 6.0]).unwrap();
+    assert_eq!(readings.mean(), 3.0);
+    assert_eq!(readings.max(), 6.0);
+    assert_eq!(Readings::new(vec![-5.0, -2.0]).unwrap().max(), -2.0);
+- id: rlk-546
+  instruction: |
+    An order is tracked with `paid: bool`, `shipped: bool`, `cancelled: bool` and
+    `tracking: Option<String>`. Bugs keep appearing: orders that are shipped but unpaid,
+    or shipped without a tracking code. Redesign it so those orders cannot exist.
+
+    An order starts in the `Cart`, can then be `Paid`, then `Shipped` with a tracking
+    code. It can be `Cancelled` any time before shipping. The events are `Pay`,
+    `Ship` (with the tracking code) and `Cancel`. Define `Order` and `Event`, and write
+    `next(order: Order, event: Event) -> Option<Order>`, giving `None` when the event is
+    not allowed.
+  starter: |
+    // define Order and Event
+
+    fn next(order: Order, event: Event) -> Option<Order> {
+
+    }
+  solution: |
+    #[derive(Debug, PartialEq)]
+    enum Order {
+        Cart,
+        Paid,
+        Shipped(String),
+        Cancelled,
+    }
+
+    enum Event {
+        Pay,
+        Ship(String),
+        Cancel,
+    }
+
+    fn next(order: Order, event: Event) -> Option<Order> {
+        match (order, event) {
+            (Order::Cart, Event::Pay) => Some(Order::Paid),
+            (Order::Paid, Event::Ship(tracking)) => Some(Order::Shipped(tracking)),
+            (Order::Cart | Order::Paid, Event::Cancel) => Some(Order::Cancelled),
+            _ => None,
+        }
+    }
+  notes: |
+    **State machine.** Recognise it by several `bool`s that are not independent, or by
+    "this is only allowed after that".
+
+    Three bools make 8 combinations, but only 4 are real. An `enum` has exactly the
+    real ones, and data that exists in one state only (the tracking code) lives inside
+    that variant.
+
+    Matching on the pair `(state, event)` turns the function into a readable table of
+    the rules. The price of `_ => None`: the compiler won't remind you to handle a
+    newly added state.
+  source: "Patterns · state machine. Read more: Effective Rust, Item 1: https://effective-rust.com/use-types.html"
+  tags: [rust, patterns, types, enums]
+  tests: |
+    assert_eq!(next(Order::Cart, Event::Pay), Some(Order::Paid));
+    assert_eq!(
+        next(Order::Paid, Event::Ship("X1".to_string())),
+        Some(Order::Shipped("X1".to_string()))
+    );
+    assert_eq!(next(Order::Cart, Event::Ship("X1".to_string())), None);
+    assert_eq!(next(Order::Paid, Event::Cancel), Some(Order::Cancelled));
+    assert_eq!(next(Order::Shipped("X1".to_string()), Event::Cancel), None);
+    assert_eq!(next(Order::Cancelled, Event::Pay), None);
+- id: rlk-547
+  instruction: |
+    A website logs the time of every click, in seconds, sorted ascending. Clicks close
+    together belong to one visit; a pause longer than `max_gap` seconds starts a new
+    visit. Write `visits(clicks: &[u32], max_gap: u32) -> Vec<(u32, u32)>` returning
+    the first and last click time of each visit.
+  starter: |
+    fn visits(clicks: &[u32], max_gap: u32) -> Vec<(u32, u32)> {
+
+    }
+  solution: |
+    fn visits(clicks: &[u32], max_gap: u32) -> Vec<(u32, u32)> {
+        let mut visits: Vec<(u32, u32)> = Vec::new();
+        for &click in clicks {
+            match visits.last_mut() {
+                Some((_, end)) if click - *end <= max_gap => *end = click,
+                _ => visits.push((click, click)),
+            }
+        }
+        visits
+    }
+  notes: |
+    **Extend the last one, or start a new one.** Recognise it by neighbouring items
+    that belong together: visits, repeated log lines, overlapping appointments,
+    paragraphs.
+
+    The unfinished group is simply the last element of the output, reached with
+    `last_mut()`. The `_` arm covers both "nothing yet" and "gap too big".
+
+    The common alternative keeps the current group in separate variables and pushes it
+    when it ends. That version has a classic bug: forgetting to push the final group
+    after the loop.
+  source: "Patterns · extend last or start new. Read more: std slice::last_mut: https://doc.rust-lang.org/std/primitive.slice.html#method.last_mut"
+  tags: [rust, patterns, vectors]
+  tests: |
+    assert_eq!(visits(&[10, 15, 25, 100, 101, 500], 10), vec![(10, 25), (100, 101), (500, 500)]);
+    assert_eq!(visits(&[], 10), vec![]);
+- id: rlk-548
+  instruction: |
+    You have yesterday's and today's price list, each a map from product to price, and
+    want to tell the user what is different. Write
+    `compare(old: &BTreeMap<String, u32>, new: &BTreeMap<String, u32>) -> Changes`,
+    listing the product names that were added, removed, or changed in price.
+  starter: |
+    use std::collections::BTreeMap;
+
+    #[derive(Default)]
+    struct Changes {
+        added: Vec<String>,
+        removed: Vec<String>,
+        changed: Vec<String>,
+    }
+
+    fn compare(old: &BTreeMap<String, u32>, new: &BTreeMap<String, u32>) -> Changes {
+
+    }
+  solution: |
+    use std::collections::BTreeMap;
+
+    #[derive(Default)]
+    struct Changes {
+        added: Vec<String>,
+        removed: Vec<String>,
+        changed: Vec<String>,
+    }
+
+    fn compare(old: &BTreeMap<String, u32>, new: &BTreeMap<String, u32>) -> Changes {
+        let mut changes = Changes::default();
+        for (product, price) in new {
+            match old.get(product) {
+                None => changes.added.push(product.clone()),
+                Some(old_price) if old_price != price => changes.changed.push(product.clone()),
+                Some(_) => {}
+            }
+        }
+        for product in old.keys() {
+            if !new.contains_key(product) {
+                changes.removed.push(product.clone());
+            }
+        }
+        changes
+    }
+  notes: |
+    **Diff two snapshots.** Recognise it by "what changed since last time?" or "make B
+    look like A": syncing folders, updating a database, refreshing a screen.
+
+    It takes two passes. Walking the NEW side finds what was added or changed, but can
+    never find what was removed, because removed things aren't there. That needs a walk
+    over the OLD side.
+
+    If the data arrives as lists, turn them into maps by key first. A `BTreeMap` also
+    makes the output order predictable.
+  source: "Patterns · diff two snapshots. Read more: std BTreeMap: https://doc.rust-lang.org/std/collections/struct.BTreeMap.html"
+  tags: [rust, patterns, collections]
+  tests: |
+    let old = BTreeMap::from([
+        ("lamp".to_string(), 10),
+        ("desk".to_string(), 90),
+        ("pen".to_string(), 1),
+    ]);
+    let new = BTreeMap::from([
+        ("lamp".to_string(), 12),
+        ("desk".to_string(), 90),
+        ("sofa".to_string(), 300),
+    ]);
+    let changes = compare(&old, &new);
+    assert_eq!(changes.added, vec!["sofa"]);
+    assert_eq!(changes.removed, vec!["pen"]);
+    assert_eq!(changes.changed, vec!["lamp"]);
+- id: rlk-549
+  instruction: |
+    A counter shows how many jobs are running. `run_job` adds 1 at the start and
+    subtracts 1 at the end, but when parsing fails, `?` returns early and the counter
+    stays too high forever. Fix it so the counter goes back down on EVERY way out,
+    including exits someone adds later. Put the counting in a type `ActiveJob` with
+    `start(counter: &Cell<usize>) -> ActiveJob`, and use it in `run_job`.
+  starter: |
+    use std::cell::Cell;
+    use std::num::ParseIntError;
+
+    // define ActiveJob
+
+    fn run_job(counter: &Cell<usize>, input: &str) -> Result<i32, ParseIntError> {
+        counter.set(counter.get() + 1);
+        let n: i32 = input.parse()?;
+        counter.set(counter.get() - 1);
+        Ok(n * 2)
+    }
+  solution: |
+    use std::cell::Cell;
+    use std::num::ParseIntError;
+
+    struct ActiveJob<'a> {
+        counter: &'a Cell<usize>,
+    }
+
+    impl<'a> ActiveJob<'a> {
+        fn start(counter: &'a Cell<usize>) -> Self {
+            counter.set(counter.get() + 1);
+            Self { counter }
+        }
+    }
+
+    impl Drop for ActiveJob<'_> {
+        fn drop(&mut self) {
+            self.counter.set(self.counter.get() - 1);
+        }
+    }
+
+    fn run_job(counter: &Cell<usize>, input: &str) -> Result<i32, ParseIntError> {
+        let _job = ActiveJob::start(counter);
+        let n: i32 = input.parse()?;
+        Ok(n * 2)
+    }
+  notes: |
+    **RAII guard.** Recognise it by actions that come in pairs: lock/unlock, open/close,
+    start/stop, create/delete a temporary file.
+
+    Do the first half in the constructor and the second half in `Drop`. The compiler
+    then runs the cleanup on every exit: normal return, `?`, or an unwinding panic.
+    `MutexGuard` and `File` work this way.
+
+    Trap: name it `_job`, not `_`. `let _ = ActiveJob::start(counter);` drops the guard
+    immediately, so the job counts as finished before it begins.
+  source: "Patterns · RAII guard. Read more: Rust Design Patterns, RAII Guards: https://rust-unofficial.github.io/patterns/patterns/behavioural/RAII.html; Effective Rust, Item 11: https://effective-rust.com/raii.html"
+  tags: [rust, patterns, drop]
+  tests: |
+    let counter = Cell::new(0);
+    {
+        let _job = ActiveJob::start(&counter);
+        assert_eq!(counter.get(), 1);
+    }
+    assert_eq!(counter.get(), 0);
+    assert_eq!(run_job(&counter, "21"), Ok(42));
+    assert_eq!(counter.get(), 0);
+    assert!(run_job(&counter, "oops").is_err());
+    assert_eq!(counter.get(), 0);
+- id: rlk-550
+  instruction: |
+    You are writing a small tool that copies text and puts a number before each line, so
+    `hello` becomes `1: hello`. It should read from a file or from the keyboard, write to
+    a file or to the screen, and be testable without touching any real file. Write ONE
+    function `number_lines` that covers all of this. It takes the input first, then the
+    output, and passes on any I/O error. Choose the parameter types.
+  starter: |
+    fn number_lines(/* input, output */) -> std::io::Result<()> {
+
+    }
+  solution: |
+    use std::io::{BufRead, Write};
+
+    fn number_lines(input: impl BufRead, mut output: impl Write) -> std::io::Result<()> {
+        for (i, line) in input.lines().enumerate() {
+            writeln!(output, "{}: {}", i + 1, line?)?;
+        }
+        Ok(())
+    }
+  notes: |
+    **Keep the outside world at the edges.** Recognise it by "how would I test this?"
+    when a function opens files or prints by itself.
+
+    The function asks only for what it needs: something readable by line and something
+    writable. `main` decides what those really are:
+
+    - files: `BufReader::new(File::open(path)?)` and `File::create(path)?`
+    - terminal: `io::stdin().lock()` and `io::stdout().lock()`
+    - tests: `"some text".as_bytes()` and `&mut Vec<u8>`
+
+    The same idea applies to the current time, random numbers and the network: pass
+    them in instead of fetching them inside.
+  source: "Patterns · I/O at the edges. Read more: Command Line Applications in Rust, Testing: https://rust-cli.github.io/book/tutorial/testing.html"
+  tags: [rust, patterns, io, testing]
+  tests: |
+    let mut output = Vec::new();
+    number_lines("hello\nworld".as_bytes(), &mut output).unwrap();
+    assert_eq!(String::from_utf8(output).unwrap(), "1: hello\n2: world\n");
+- id: rlk-551
+  instruction: |
+    A to-do app reads what the user types: `add buy milk`, `done 3` or `list`. The rest
+    of the program should never have to look at raw text. Define `Command` with the
+    variants `Add` (the text), `Done` (a `usize`) and `List`, and write
+    `parse(line: &str) -> Result<Command, String>`. Extra spaces don't matter.
+
+    Errors: `not a number: x` when `done` gets a non-number, and
+    `unknown command: <line>` for everything else, including `add` without a text.
+  starter: |
+    // define Command
+
+    fn parse(line: &str) -> Result<Command, String> {
+
+    }
+  solution: |
+    #[derive(Debug, PartialEq)]
+    enum Command {
+        Add(String),
+        Done(usize),
+        List,
+    }
+
+    fn parse(line: &str) -> Result<Command, String> {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        match words.as_slice() {
+            ["add", text @ ..] if !text.is_empty() => Ok(Command::Add(text.join(" "))),
+            ["done", number] => number
+                .parse()
+                .map(Command::Done)
+                .map_err(|_| format!("not a number: {number}")),
+            ["list"] => Ok(Command::List),
+            _ => Err(format!("unknown command: {line}")),
+        }
+    }
+  notes: |
+    **Text in, enum out.** Recognise it by the program comparing strings such as
+    `if cmd == "add"` in more than one place.
+
+    Turn text into an enum once, at the edge. After that, a typo like `"dnoe"` is a
+    compile error, and `match` reminds you to handle every command.
+
+    Splitting into words and matching on the slice makes the grammar visible: each arm
+    looks like the line it accepts. For real command-line arguments, the `clap` crate
+    does this step for you.
+  source: "Patterns · text in, enum out (command parsing). Read more: Rust Reference, slice patterns: https://doc.rust-lang.org/reference/patterns.html#slice-patterns"
+  tags: [rust, patterns, enums, parsing]
+  tests: |
+    assert_eq!(parse("add  buy milk"), Ok(Command::Add("buy milk".to_string())));
+    assert_eq!(parse("done 3"), Ok(Command::Done(3)));
+    assert_eq!(parse(" list "), Ok(Command::List));
+    assert_eq!(parse("done x"), Err("not a number: x".to_string()));
+    assert_eq!(parse("add"), Err("unknown command: add".to_string()));
+    assert_eq!(parse("fly"), Err("unknown command: fly".to_string()));
+- id: rlk-552
+  instruction: |
+    A small text editor needs undo and redo. Write `Editor` with a field
+    `text: String` and the methods `type_text(&mut self, new: &str)` (appends),
+    `undo(&mut self)` and `redo(&mut self)`. With nothing to undo or redo, they do
+    nothing. Typing after an undo makes the undone steps unreachable, as in any editor.
+    `Editor::default()` must give an empty editor.
+  starter: |
+    // define Editor
+
+    impl Editor {
+
+    }
+  solution: |
+    #[derive(Default)]
+    struct Editor {
+        text: String,
+        past: Vec<String>,
+        future: Vec<String>,
+    }
+
+    impl Editor {
+        fn type_text(&mut self, new: &str) {
+            self.past.push(self.text.clone());
+            self.future.clear();
+            self.text.push_str(new);
+        }
+
+        fn undo(&mut self) {
+            if let Some(previous) = self.past.pop() {
+                let current = std::mem::replace(&mut self.text, previous);
+                self.future.push(current);
+            }
+        }
+
+        fn redo(&mut self) {
+            if let Some(next) = self.future.pop() {
+                let current = std::mem::replace(&mut self.text, next);
+                self.past.push(current);
+            }
+        }
+    }
+  notes: |
+    **Two stacks for history.** Recognise it by undo/redo or back/forward buttons.
+
+    The present sits between a `past` stack and a `future` stack. Undo and redo are
+    mirror images: pop from one side, push the present onto the other. Every new action
+    clears the future.
+
+    `mem::replace` puts the new value in and hands you the old one, without a clone.
+
+    Saving whole snapshots is the simple version. If the state is large, store the
+    actions and how to reverse them instead (the Command pattern).
+  source: "Patterns · undo/redo with two stacks. Read more: Rust Design Patterns, Command: https://rust-unofficial.github.io/patterns/patterns/behavioural/command.html"
+  tags: [rust, patterns, state]
+  tests: |
+    let mut editor = Editor::default();
+    editor.undo();
+    editor.type_text("a");
+    editor.type_text("b");
+    assert_eq!(editor.text, "ab");
+    editor.undo();
+    editor.undo();
+    assert_eq!(editor.text, "");
+    editor.redo();
+    assert_eq!(editor.text, "a");
+    editor.type_text("c");
+    editor.redo();
+    assert_eq!(editor.text, "ac");
+    editor.undo();
+    assert_eq!(editor.text, "a");
+- id: rlk-553
+  instruction: |
+    A calculation takes seconds and always gives the same answer for the same input. The
+    program keeps asking for the same few inputs. Write `Lookup` so that each input is
+    calculated at most once: `new(compute: F) -> Lookup<F>` stores the calculation
+    (any `Fn(u64) -> u64`), and `get(&mut self, input: u64) -> u64` returns the answer.
+  starter: |
+    // define Lookup
+
+    impl<F: Fn(u64) -> u64> Lookup<F> {
+
+    }
+  solution: |
+    use std::collections::HashMap;
+
+    struct Lookup<F> {
+        compute: F,
+        known: HashMap<u64, u64>,
+    }
+
+    impl<F: Fn(u64) -> u64> Lookup<F> {
+        fn new(compute: F) -> Self {
+            Self {
+                compute,
+                known: HashMap::new(),
+            }
+        }
+
+        fn get(&mut self, input: u64) -> u64 {
+            *self
+                .known
+                .entry(input)
+                .or_insert_with(|| (self.compute)(input))
+        }
+    }
+  notes: |
+    **Cache (memoize).** Recognise it by three things together: slow, repeated, and the
+    same input always gives the same output. If the third is missing, you need a rule
+    for when an answer expires, and that is the hard part of caching.
+
+    `or_insert_with` takes a closure, so the work only runs when the key is missing.
+    `or_insert((self.compute)(input))` looks almost the same but calculates every time.
+
+    This cache never shrinks. With unlimited different inputs, it needs a size limit.
+  source: "Patterns · cache (memoization). Read more: Wikipedia: https://en.wikipedia.org/wiki/Memoization"
+  tags: [rust, patterns, collections, closures]
+  tests: |
+    let calls = std::cell::Cell::new(0);
+    let mut squares = Lookup::new(|n| {
+        calls.set(calls.get() + 1);
+        n * n
+    });
+    assert_eq!(squares.get(4), 16);
+    assert_eq!(squares.get(4), 16);
+    assert_eq!(squares.get(5), 25);
+    assert_eq!(calls.get(), 2);
+- id: rlk-554
+  instruction: |
+    You want to visit every page of a website. You know one page, and each page tells
+    you which others it links to. Pages may link back to each other. Write
+    `crawl(links: &HashMap<String, Vec<String>>, start: &str) -> Vec<String>` returning
+    every reachable page exactly once, nearest pages first (follow links in the order
+    given). A page missing from the map has no links.
+  starter: |
+    use std::collections::HashMap;
+
+    fn crawl(links: &HashMap<String, Vec<String>>, start: &str) -> Vec<String> {
+
+    }
+  solution: |
+    use std::collections::{HashMap, HashSet, VecDeque};
+
+    fn crawl(links: &HashMap<String, Vec<String>>, start: &str) -> Vec<String> {
+        let mut seen = HashSet::from([start]);
+        let mut todo = VecDeque::from([start]);
+        let mut visited = Vec::new();
+        while let Some(page) = todo.pop_front() {
+            visited.push(page.to_string());
+            for link in links.get(page).into_iter().flatten() {
+                if seen.insert(link.as_str()) {
+                    todo.push_back(link);
+                }
+            }
+        }
+        visited
+    }
+  notes: |
+    **Work queue plus seen set.** Recognise it by "processing one thing reveals more
+    things": crawling pages, walking folders, resolving dependencies, flood fill.
+
+    A `for` loop doesn't fit, because the list grows while you work through it. Use
+    `while let Some(x) = todo.pop_front()` instead.
+
+    The `seen` set prevents endless loops. Mark an item when you ADD it to the queue,
+    not when you take it out, or it can be queued several times.
+
+    This is breadth-first search. Swap the queue for a `Vec` with `pop()` and it goes
+    deep first.
+  source: "Patterns · work queue plus seen set (breadth-first search). Read more: Wikipedia: https://en.wikipedia.org/wiki/Breadth-first_search"
+  tags: [rust, patterns, collections, graphs]
+  tests: |
+    let links = HashMap::from([
+        ("home".to_string(), vec!["shop".to_string(), "blog".to_string()]),
+        ("shop".to_string(), vec!["cart".to_string(), "home".to_string()]),
+        ("blog".to_string(), vec!["shop".to_string(), "cart".to_string()]),
+        ("secret".to_string(), vec!["home".to_string()]),
+    ]);
+    assert_eq!(crawl(&links, "home"), vec!["home", "shop", "blog", "cart"]);
+    assert_eq!(crawl(&links, "cart"), vec!["cart"]);
+- id: rlk-555
+  instruction: |
+    A password check has grown into a long chain of `if`s, and new requirements arrive
+    every month. Restructure it so that adding a requirement means adding ONE entry to
+    a list and touching no logic. Write `problems(password: &str) -> Vec<&'static str>`
+    returning the message of every requirement that is not met, in this order:
+
+    - at least 8 characters, otherwise `too short`
+    - contains an ASCII digit, otherwise `needs a digit`
+    - contains an uppercase letter, otherwise `needs an uppercase letter`
+  starter: |
+    fn problems(password: &str) -> Vec<&'static str> {
+
+    }
+  solution: |
+    struct Rule {
+        message: &'static str,
+        is_met: fn(&str) -> bool,
+    }
+
+    const RULES: &[Rule] = &[
+        Rule {
+            message: "too short",
+            is_met: |p| p.chars().count() >= 8,
+        },
+        Rule {
+            message: "needs a digit",
+            is_met: |p| p.chars().any(|c| c.is_ascii_digit()),
+        },
+        Rule {
+            message: "needs an uppercase letter",
+            is_met: |p| p.chars().any(char::is_uppercase),
+        },
+    ];
+
+    fn problems(password: &str) -> Vec<&'static str> {
+        RULES
+            .iter()
+            .filter(|rule| !(rule.is_met)(password))
+            .map(|rule| rule.message)
+            .collect()
+    }
+  notes: |
+    **Rules as data.** Recognise it by a chain of `if`s that all have the same form:
+    check something, then react in the same way.
+
+    Put what differs (the check and the message) into a table, and write what is the
+    same (the loop) once. The same table can then produce a help text too.
+
+    Closures that capture nothing fit into a plain `fn` pointer, which even works in a
+    `const`. If a rule must capture something, such as a configurable minimum length,
+    use `Box<dyn Fn(&str) -> bool>` in a `Vec`.
+
+    For two or three fixed checks, plain `if`s are clearer.
+  source: "Patterns · rules as data. Read more: Rust Design Patterns, Strategy: https://rust-unofficial.github.io/patterns/patterns/behavioural/strategy.html"
+  tags: [rust, patterns, closures]
+  tests: |
+    assert_eq!(problems("abc"), vec!["too short", "needs a digit", "needs an uppercase letter"]);
+    assert_eq!(problems("longenough1"), vec!["needs an uppercase letter"]);
+    assert!(problems("Longenough1").is_empty());
+- id: rlk-556
+  instruction: |
+    Records arrive one at a time, but sending them one at a time is slow, so you send
+    them in groups. Write `Batcher<T>` with `new(size: usize)`,
+    `push(&mut self, item: T) -> Option<Vec<T>>`, which hands out a full group as soon
+    as `size` items have been collected and otherwise gives `None`, and
+    `finish(self) -> Vec<T>`, which returns whatever is left. `T` can't be cloned.
+  starter: |
+    // define Batcher
+
+    impl<T> Batcher<T> {
+
+    }
+  solution: |
+    struct Batcher<T> {
+        size: usize,
+        items: Vec<T>,
+    }
+
+    impl<T> Batcher<T> {
+        fn new(size: usize) -> Self {
+            Self {
+                size,
+                items: Vec::new(),
+            }
+        }
+
+        fn push(&mut self, item: T) -> Option<Vec<T>> {
+            self.items.push(item);
+            if self.items.len() >= self.size {
+                Some(std::mem::take(&mut self.items))
+            } else {
+                None
+            }
+        }
+
+        fn finish(self) -> Vec<T> {
+            self.items
+        }
+    }
+  notes: |
+    **Collect, then flush.** Recognise it by "one at a time is too slow": database
+    inserts, network calls, log writes. `BufWriter` does this for bytes.
+
+    Never forget the remainder. `finish(self)` consumes the batcher, so nobody can push
+    into it afterwards.
+
+    `Some(self.items)` doesn't compile: you can't move a field out from behind
+    `&mut self`. `mem::take` moves the value out and leaves an empty `Vec` in its place.
+    Think of it whenever the compiler says "cannot move out of ... behind a mutable
+    reference" and you were about to write `.clone()`.
+
+    If all items are already in a slice, `chunks(size)` is enough.
+  source: "Patterns · collect then flush (batching). Read more: Rust Design Patterns, mem::take: https://rust-unofficial.github.io/patterns/idioms/mem-replace.html"
+  tags: [rust, patterns, ownership]
+  tests: |
+    struct Record(u32);
+    let mut batcher = Batcher::new(2);
+    assert!(batcher.push(Record(1)).is_none());
+    let full = batcher.push(Record(2)).unwrap();
+    assert_eq!(full.iter().map(|r| r.0).collect::<Vec<_>>(), vec![1, 2]);
+    assert!(batcher.push(Record(3)).is_none());
+    let rest = batcher.finish();
+    assert_eq!(rest.iter().map(|r| r.0).collect::<Vec<_>>(), vec![3]);
+- id: rlk-557
+  instruction: |
+    A user imports a price list with 500 rows and only sees
+    `invalid digit found in string`. Useless: which row? Write
+    `total(rows: &[(String, String)]) -> Result<u32, String>` summing the prices from
+    `(product, price)` rows. Stop at the first bad price with an error like
+    `price of lamp: invalid digit found in string`, keeping the original reason.
+  starter: |
+    fn total(rows: &[(String, String)]) -> Result<u32, String> {
+
+    }
+  solution: |
+    fn total(rows: &[(String, String)]) -> Result<u32, String> {
+        let mut sum = 0;
+        for (product, price) in rows {
+            let price = price
+                .parse::<u32>()
+                .map_err(|e| format!("price of {product}: {e}"))?;
+            sum += price;
+        }
+        Ok(sum)
+    }
+  notes: |
+    **Add context on the way up.** Recognise it by an error message that is true but
+    doesn't help. The low-level code knows WHAT went wrong; only the caller knows WHERE.
+
+    `.map_err(|e| format!("where: {e}"))?` adds the missing half as the error passes
+    through. Always include the original `e`, or you trade one half for the other.
+
+    A bare `?` is fine when the caller can add nothing useful.
+
+    `String` errors suit small programs. In applications, the `anyhow` crate's
+    `.context(..)` does the same job; libraries usually define an error enum so callers
+    can react to each case.
+  source: "Patterns · add context to errors. Read more: Effective Rust, Item 4: https://effective-rust.com/errors.html; anyhow: https://docs.rs/anyhow/latest/anyhow/trait.Context.html"
+  tags: [rust, patterns, error-handling]
+  tests: |
+    let row = |product: &str, price: &str| (product.to_string(), price.to_string());
+    assert_eq!(total(&[row("desk", "90"), row("lamp", "10")]), Ok(100));
+    assert_eq!(
+        total(&[row("desk", "90"), row("lamp", "1o")]),
+        Err("price of lamp: invalid digit found in string".to_string())
+    );
+    assert_eq!(total(&[]), Ok(0));
+- id: rlk-558
+  instruction: |
+    A newsletter list contains the same address several times, sometimes with different
+    capitalisation. Write `unique_emails(emails: &[String]) -> Vec<String>` keeping only
+    the first occurrence of each address, exactly as it was written, in the original
+    order. `Ada@x.ch` and `ada@x.ch` count as the same address.
+  starter: |
+    fn unique_emails(emails: &[String]) -> Vec<String> {
+
+    }
+  solution: |
+    use std::collections::HashSet;
+
+    fn unique_emails(emails: &[String]) -> Vec<String> {
+        let mut seen = HashSet::new();
+        emails
+            .iter()
+            .filter(|email| seen.insert(email.to_lowercase()))
+            .cloned()
+            .collect()
+    }
+  notes: |
+    **Filter with a memory.** Recognise it by "only the first time": remove duplicates,
+    warn once, skip what was already processed.
+
+    `HashSet::insert` returns `true` only if the value was new, so it asks and
+    remembers in one step.
+
+    Separate the KEY from the ITEM: you compare the lowercase form but keep the
+    original. "Same" is a decision you make by choosing the key.
+
+    `sort` + `dedup` also removes duplicates but loses the order, and collecting into a
+    `HashSet` loses it too.
+  source: "Patterns · filter with a seen set (deduplicate). Read more: std HashSet::insert: https://doc.rust-lang.org/std/collections/struct.HashSet.html#method.insert"
+  tags: [rust, patterns, collections, iterators]
+  tests: |
+    let emails = ["Zoe@x.ch", "ada@x.ch", "zoe@x.ch", "Ada@x.ch", "bo@x.ch"].map(String::from);
+    assert_eq!(unique_emails(&emails), vec!["Zoe@x.ch", "ada@x.ch", "bo@x.ch"]);
+- id: rlk-559
+  instruction: |
+    In a forum, a comment can reply to another comment, to any depth. Storing a
+    `&Comment` to the parent inside each comment turns into a fight with the borrow
+    checker. Find a structure without references, `Rc` or lifetimes on the types. Write
+    `Thread` with `add(&mut self, text: &str, parent: Option<usize>) -> usize`, which
+    returns the new comment's id, and `trail(&self, id: usize) -> Vec<&str>`, which
+    returns the texts from the first comment down to this one. `Thread::default()` is
+    empty; you may assume ids are valid.
+  starter: |
+    // define Comment and Thread
+
+    impl Thread {
+
+    }
+  solution: |
+    struct Comment {
+        text: String,
+        parent: Option<usize>,
+    }
+
+    #[derive(Default)]
+    struct Thread {
+        comments: Vec<Comment>,
+    }
+
+    impl Thread {
+        fn add(&mut self, text: &str, parent: Option<usize>) -> usize {
+            self.comments.push(Comment {
+                text: text.to_string(),
+                parent,
+            });
+            self.comments.len() - 1
+        }
+
+        fn trail(&self, id: usize) -> Vec<&str> {
+            let mut trail = Vec::new();
+            let mut current = Some(id);
+            while let Some(id) = current {
+                let comment = &self.comments[id];
+                trail.push(comment.text.as_str());
+                current = comment.parent;
+            }
+            trail.reverse();
+            trail
+        }
+    }
+  notes: |
+    **Indices instead of references (arena).** Recognise it by things that point at each
+    other: trees with parent links, graphs, game objects. Also by lifetimes spreading
+    through all your structs.
+
+    One `Vec` owns everything, and links are plain numbers. Numbers borrow nothing, so
+    you can keep changing the `Vec` while holding them.
+
+    The price: the compiler no longer checks the links. If you remove an element, later
+    indices shift and point at the wrong one. When you need removal, use a `HashMap`
+    with ids that are never reused, or the `slotmap` crate.
+  source: "Patterns · indices instead of references (arena). Read more: Niko Matsakis's article: https://smallcultfollowing.com/babysteps/blog/2015/04/06/modeling-graphs-in-rust-using-vector-indices/"
+  tags: [rust, patterns, ownership, datastructures]
+  tests: |
+    let mut thread = Thread::default();
+    let question = thread.add("How?", None);
+    let answer = thread.add("Like this", Some(question));
+    thread.add("No idea", Some(question));
+    let thanks = thread.add("Thanks", Some(answer));
+    assert_eq!(thread.trail(thanks), vec!["How?", "Like this", "Thanks"]);
+    assert_eq!(thread.trail(question), vec!["How?"]);
+- id: rlk-560
+  instruction: |
+    An order contains several products. If one of them is out of stock, the order is
+    rejected, but today the products before it have already been subtracted by then.
+    Write
+    `take_stock(stock: &mut HashMap<String, u32>, order: &[(String, u32)]) -> Result<(), String>`
+    so that a rejected order changes nothing. The error is `not enough lamp` for the
+    first product that falls short. A product missing from `stock` counts as 0. Each
+    product appears at most once per order.
+  starter: |
+    use std::collections::HashMap;
+
+    fn take_stock(
+        stock: &mut HashMap<String, u32>,
+        order: &[(String, u32)],
+    ) -> Result<(), String> {
+
+    }
+  solution: |
+    use std::collections::HashMap;
+
+    fn take_stock(
+        stock: &mut HashMap<String, u32>,
+        order: &[(String, u32)],
+    ) -> Result<(), String> {
+        for (product, amount) in order {
+            let available = stock.get(product).copied().unwrap_or(0);
+            if available < *amount {
+                return Err(format!("not enough {product}"));
+            }
+        }
+        for (product, amount) in order {
+            if let Some(available) = stock.get_mut(product) {
+                *available -= amount;
+            }
+        }
+        Ok(())
+    }
+  notes: |
+    **Check everything, then change everything.** Recognise it by an early `return` or
+    `?` in the middle of a loop that modifies something.
+
+    Two loops: the first can fail but changes nothing, the second changes things but
+    can't fail. An error therefore always leaves the old state intact.
+
+    If you can't check in advance, work on a clone and swap it in at the end. Files use
+    the same trick: write a temporary file, then rename it. Databases call it a
+    transaction.
+
+    `&mut` guarantees that nobody changes the stock between the two loops. With a
+    `Mutex`, you must hold the lock across both.
+  source: "Patterns · check everything, then change everything. Read more: Wikipedia, strong exception safety: https://en.wikipedia.org/wiki/Exception_safety"
+  tags: [rust, patterns, error-handling, state]
+  tests: |
+    let item = |name: &str, n: u32| (name.to_string(), n);
+    let mut stock = HashMap::from([item("desk", 2), item("lamp", 1)]);
+    let before = stock.clone();
+    assert_eq!(
+        take_stock(&mut stock, &[item("desk", 1), item("lamp", 5)]),
+        Err("not enough lamp".to_string())
+    );
+    assert_eq!(stock, before);
+    assert_eq!(take_stock(&mut stock, &[item("sofa", 1)]), Err("not enough sofa".to_string()));
+    assert_eq!(take_stock(&mut stock, &[item("desk", 2), item("lamp", 1)]), Ok(()));
+    assert_eq!(stock, HashMap::from([item("desk", 0), item("lamp", 0)]));

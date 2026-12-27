@@ -45,9 +45,9 @@ asl build cards/core cards/neetcode -o output/CodeCards.apkg
 Import `output/CodeCards.apkg` into Anki with **Update notetypes** and **Import any deck
 presets** ticked. Re-importing updates existing cards in place.
 
-## Current decks (690 cards)
+## Current decks (708 cards)
 
-**Core Rust (446)** — idiomatic patterns to drill to fluency (decks under `Rust Language Kata::Core::…`), covering the full book front-to-back:
+**Core Rust (464)** — idiomatic patterns to drill to fluency (decks under `Rust Language Kata::Core::…`), covering the full book front-to-back:
 
 | File | Cards | Focus |
 |------|-------|-------|
@@ -60,7 +60,7 @@ presets** ticked. Re-importing updates existing cards in place.
 | `datastructures.yaml` | 28 | Big-O of Vec/VecDeque/HashMap/BTreeMap/BinaryHeap, search/sort complexity, recursion space, when-to-use cheat sheet, amortization |
 | `closures.yaml` | 25 | Fn/FnMut/FnOnce, capture modes, `move`, returning closures, `Box<dyn Fn>`, closures in structs, fn pointers, choosing the right bound for APIs |
 | `testing.yaml` | 21 | `#[test]`, assert!/assert_eq!/assert_ne!, custom failure messages, `#[should_panic]` (+ `expected`), tests returning `Result`, `#[ignore]`, unit vs integration tests, private-function testing, doc-tests, table-driven tests, `--nocapture` |
-| `async.yaml` | 18 | async fns are lazy state machines, `Future`/`Poll`/`Waker`, hand-rolled `block_on`, multi-poll futures, `#[tokio::main]`, `spawn`, `join!`/`select!`, blocking pitfalls, async-vs-threads tradeoffs, Pin/Unpin |
+| `async.yaml` | 16 | async fns are lazy state machines, `Future`/`Poll`/`Waker`, hand-rolled `block_on`, `#[tokio::main]`, `spawn`, `join!`/`select!`, blocking pitfalls, async-vs-threads tradeoffs, Pin/Unpin |
 | `generics.yaml` | 23 | rewrite a concrete fn to generic: PartialOrd/Copy/Clone/PartialEq/Display/Sum bounds, `where` clauses, `Fn` bound, generic struct, const generics, generic methods; monomorphization |
 | `lifetimes.yaml` | 21 | annotations vs elision (the three rules), structs/enums holding references, `'_`, `'static` vs `T: 'static`, `split_at_mut`, NLL, zero-copy tokenizing |
 | `smartpointers.yaml` | 21 | Box (recursive types, `dyn`), Deref & coercion, Drop, Rc/`Rc::clone`/counts, RefCell & interior mutability, Cell vs RefCell, Weak & cycles, get_mut |
@@ -80,6 +80,7 @@ presets** ticked. Re-importing updates existing cards in place.
 | `design.yaml` | 15 | design decisions — pick the right type / collection / pattern and know when the alternative wins |
 | `debugging.yaml` | 14 | diagnose real `rustc` / borrow-checker errors (E0382/E0499/E0502/E0106/…) → cause + fix |
 | `edgecases.yaml` | 14 | find the input that breaks a function (overflow, empty, UTF-8 boundary, `unwrap`, negative `%`, …) |
+| `patterns.yaml` | 20 | implementation patterns, **learn these last** — a situation is described, you find the shape of the code (aggregate then rank, index then join, state machine, cache, work queue, RAII guard, …) |
 
 **NeetCode 150 (150)** — interview problems grouped by pattern, nested under `Rust Language Kata::Neetcode::…`:
 
@@ -138,7 +139,7 @@ authored easy→hard order.
 
 To apply: open Deck Options on **`Rust Language Kata::Core`**, create a preset `Rust Language Kata Core` with the
 values above, then the preset menu → **Save to all subdecks** (the parent's 14/day cap
-then bounds the daily total across the twenty-four core subdecks). Repeat from **`Rust Language Kata::Neetcode`**
+then bounds the daily total across the other core subdecks). Repeat from **`Rust Language Kata::Neetcode`**
 with `Rust Language Kata NeetCode` (1/day). Study the two groups as two separate daily sessions →
 14 random core cards + 1 NeetCode card in topic order. Change any number anytime.
 
@@ -148,6 +149,16 @@ with `Rust Language Kata NeetCode` (1/day). Study the two groups as two separate
 
 (The build also embeds both presets, from `cards/*/deck.yaml`; Anki applies them when you
 tick **Import any deck presets** on import. Otherwise set them once as above.)
+
+### Learn `Patterns` last
+
+The `Patterns` cards take longer to type and assume the syntax from every other core deck, so
+their preset (`Rust Language Kata Patterns`) starts at **0 new cards / day**. When the other
+core decks have no new cards left, open Deck Options on `Rust Language Kata::Core::Patterns`
+and set **New cards / day** to 1-2.
+
+If you use **Save to all subdecks** on `Core`, give `Patterns` its own preset again afterwards.
+Importing with **Import any deck presets** ticked may reset the limit to 0.
 
 ## Adding / editing cards
 

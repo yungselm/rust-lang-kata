@@ -2,10 +2,17 @@
 deck: "Rust Language Kata::Core"      # <file>.yaml -> Rust Language Kata::Core::<File>
 pack: rust
 prefix: rlk                            # card ids rlk-NNN (`asl fix` assigns new ones)
-retired_ids: []
+retired_ids: [rlk-026, rlk-027]
+files:
+  patterns.yaml: {preset: patterns}
 presets:
   default:
     name: "Rust Language Kata Core"
     conf_id: 1001                      # same options group as the old build.py
     new_per_day: 14
     order: random
+  patterns:                            # long, hard cards that build on all others: learned last
+    name: "Rust Language Kata Patterns"
+    conf_id: 1003
+    new_per_day: 0                     # locked; raise to 1-2 once the other core cards are learned
+    order: sequential
